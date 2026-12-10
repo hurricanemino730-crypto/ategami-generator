@@ -2,7 +2,15 @@
 // 依頼書（PDF/画像）＋ 配布テーブル（xlsx）→ リーダーごとの宛紙（B5）
 
 const MODEL = "claude-opus-5-5";
-const LS_KEY = "ategami.apiKey";
+const LS_KEY = "ategami.apiKey"; // Claude のキー（従来の名前のまま）
+const LS_OPENAI_KEY = "ategami.openaiKey";
+const LS_OPENAI_MODEL = "ategami.openaiModel";
+const LS_PROVIDER = "ategami.provider";
+const DEFAULT_OPENAI_MODEL = "gpt-5";
+const provider = () => (localStorage.getItem(LS_PROVIDER) === "openai" ? "openai" : "claude");
+const keyName = () => (provider() === "openai" ? LS_OPENAI_KEY : LS_KEY);
+const openaiModel = () => cleanKey($("openaiModel")?.value) || localStorage.getItem(LS_OPENAI_MODEL) || DEFAULT_OPENAI_MODEL;
+const providerLabel = () => (provider() === "openai" ? "OpenAI API（api.openai.com）" : "Claude API（api.anthropic.com）");
 
 // 配車情報がない宛紙の最下部に入れる連絡先
 const CONTACT_LINES = [
@@ -288,8 +296,8 @@ const EXTRACT_PROMPT = `これは京都の「配布物依頼書」のスキャ�
 
 一つずつ丁寧に確認してください。`;
 
-async function extractWithClaude() {
-  const apiKey = cleanKey(localStorage.getItem(LS_KEY) || $("apiKey").value);
+async function extractFromRequest() {
+  const apiKey = cleanKey(localStorage.getItem(keyName()) || $("apiKey").value);
   if (!apiKey) {
     setStatus("extractStatus", "APIキーを設定してください（「依頼書の自動読み取り設定」）", "err");
     document.querySelector(".settings").open = true;
@@ -304,29 +312,7 @@ async function extractWithClaude() {
   const timer = setInterval(tick, 1000);
   const Anthropic = null;
   try {
-    const fileBlock =
-      state.req.mime === "application/pdf"
-        ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: state.req.base64 } }
-        : { type: "image", source: { type: "base64", media_type: state.req.mime, data: state.req.base64 } };
-    const params = {
-      model: MODEL,
-      max_tokens: 8000,
-      output_config: { effort: "high", format: { type: "json_schema", schema: EXTRACT_SCHEMA } },
-      messages: [{ role: "user", content: [fileBlock, { type: "text", text: EXTRACT_PROMPT }] }],
-    };
-    let resp;
-    try {
-      // 安全機能で断られた場合に別モデルで自動再実行するサーバー側フォールバック（beta）
-      resp = await rawMessages(apiKey, { ...params, fallbacks: "default" }, "server-side-fallback-2026-07-01");
-    } catch (e) {
-      if (e?.status === 400 && /fallback/i.test(e.message || "") || e instanceof TypeError) {
-        // beta 機能が使えない／止められる環境では通常の送り方でやり直す
-        console.warn("retrying without beta", e);
-        resp = await rawMessages(apiKey, params);
-      } else throw e;
-    }
-    if (resp.stop_reason === "refusal") throw new Error("読み取りを断られました。手入力してください。");
-    const text = resp.content.find((b) => b.type === "text")?.text;
+    const text = provider() === "openai" ? await extractOpenAI(apiKey) : await extractClaude(apiKey);
     if (!text) throw new Error("読み取り結果が空でした");
     applyExtraction(JSON.parse(text));
     setStatus("extractStatus", "読み取りました。右の依頼書と見比べて確認してください。", "ok");
@@ -340,6 +326,63 @@ async function extractWithClaude() {
   }
 }
 
+async function extractClaude(apiKey) {
+  const fileBlock =
+    state.req.mime === "application/pdf"
+      ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: state.req.base64 } }
+      : { type: "image", source: { type: "base64", media_type: state.req.mime, data: state.req.base64 } };
+  const params = {
+    model: MODEL,
+    max_tokens: 8000,
+    output_config: { effort: "high", format: { type: "json_schema", schema: EXTRACT_SCHEMA } },
+    messages: [{ role: "user", content: [fileBlock, { type: "text", text: EXTRACT_PROMPT }] }],
+  };
+  let resp;
+  try {
+    // 安全機能で断られた場合に別モデルで自動再実行するサーバー側フォールバック（beta）
+    resp = await rawMessages(apiKey, { ...params, fallbacks: "default" }, "server-side-fallback-2026-07-01");
+  } catch (e) {
+    if ((e?.status === 400 && /fallback/i.test(e.message || "")) || e instanceof TypeError) {
+      // beta 機能が使えない／止められる環境では通常の送り方でやり直す
+      console.warn("retrying without beta", e);
+      resp = await rawMessages(apiKey, params);
+    } else throw e;
+  }
+  if (resp.stop_reason === "refusal") throw new Error("読み取りを断られました。手入力してください。");
+  return resp.content.find((b) => b.type === "text")?.text;
+}
+
+async function extractOpenAI(apiKey) {
+  const fileBlock =
+    state.req.mime === "application/pdf"
+      ? { type: "file", file: { filename: state.req.name || "request.pdf", file_data: `data:application/pdf;base64,${state.req.base64}` } }
+      : { type: "image_url", image_url: { url: `data:${state.req.mime};base64,${state.req.base64}`, detail: "high" } };
+  const resp = await openaiChat(apiKey, {
+    model: openaiModel(),
+    messages: [{ role: "user", content: [fileBlock, { type: "text", text: EXTRACT_PROMPT }] }],
+    response_format: { type: "json_schema", json_schema: { name: "request_form", strict: true, schema: EXTRACT_SCHEMA } },
+  });
+  const msg = resp.choices?.[0]?.message;
+  if (msg?.refusal) throw new Error("読み取りを断られました。手入力してください。");
+  return msg?.content;
+}
+
+// SDK を使わず Chat Completions API を直接呼ぶ
+async function openaiChat(apiKey, body) {
+  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data?.error?.message || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
 // コピー時に紛れ込む空白・改行・全角文字などを取り除く
 const cleanKey = (s) => String(s || "").replace(/[^\x21-\x7e]/g, "");
 
@@ -349,12 +392,14 @@ function explainError(e, Anthropic) {
   if (e instanceof TypeError || (Anthropic && e instanceof Anthropic.APIConnectionError)) {
     const cause = e.cause ? `${e.cause.name || ""} ${e.cause.message || ""}`.trim() : `${e.name}: ${e.message}`;
     return (
-      "Claude API（api.anthropic.com）に接続できませんでした。" +
+      providerLabel() + "に接続できませんでした。" +
       "Wi-Fi などのネットワーク、広告ブロックなどのブラウザ拡張機能、会社のセキュリティ設定で止められていないか確認し、もう一度お試しください。" +
+      (provider() === "openai" ? "【GPTの場合】APIキーが間違っているときも、同じ表示になることがあります。キーとモデル名を確認してください。" : "") +
       (cause ? `（詳細: ${cause}）` : "")
     );
   }
   if (status === 401) return "APIキーが正しくありません。設定欄で入れ直してください。";
+  if (status === 404 && provider() === "openai") return "モデル名が見つからないか、このキーでは使えません。設定欄のモデル名を確認してください: " + detail;
   if (status === 403) return "このAPIキーでは利用できません: " + detail;
   if (status === 413) return "ファイルが大きすぎます。ページ数の少ないPDFか、小さい画像にしてください。";
   if (status === 429) return "利用上限に達しました。少し待ってからお試しください（" + detail + "）";
@@ -384,25 +429,27 @@ async function rawMessages(apiKey, body, beta) {
 }
 
 async function testConnection() {
-  const apiKey = cleanKey(localStorage.getItem(LS_KEY) || $("apiKey").value);
+  const apiKey = cleanKey(localStorage.getItem(keyName()) || $("apiKey").value);
   const out = $("extractStatus");
   const lines = [];
   const show = (cls) => { setStatus("extractStatus", lines.join(" ／ ")); if (cls) out.className = "muted " + cls; };
   try {
     const t = Date.now();
-    await fetch("https://api.anthropic.com/", { mode: "no-cors", cache: "no-store" });
+    await fetch(provider() === "openai" ? "https://api.openai.com/" : "https://api.anthropic.com/", { mode: "no-cors", cache: "no-store" });
     lines.push(`① 通信OK（${Date.now() - t}ms）`);
   } catch {
-    lines.push("① 通信NG: api.anthropic.com に接続できません");
+    lines.push("① 通信NG: " + providerLabel() + " に接続できません");
     return show("status-err");
   }
   show();
   if (!apiKey) { lines.push("APIキー未設定"); return show("status-err"); }
-  const tiny = { model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "OKとだけ答えて" }] };
-  const tries = [
-    ["② 最小ヘッダー", () => rawMessages(apiKey, tiny)],
-    ["③ betaヘッダー付き", () => rawMessages(apiKey, tiny, "server-side-fallback-2026-07-01")],
-  ];
+  const tries =
+    provider() === "openai"
+      ? [["② API呼び出し", () => openaiChat(apiKey, { model: openaiModel(), messages: [{ role: "user", content: "OKとだけ答えて" }] })]]
+      : [
+          ["② 最小ヘッダー", () => rawMessages(apiKey, { model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "OKとだけ答えて" }] })],
+          ["③ betaヘッダー付き", () => rawMessages(apiKey, { model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "OKとだけ答えて" }] }, "server-side-fallback-2026-07-01")],
+        ];
   let allOk = true;
   for (const [label, fn] of tries) {
     try {
@@ -411,7 +458,7 @@ async function testConnection() {
       lines.push(`${label} OK（${Date.now() - t}ms）`);
     } catch (e) {
       allOk = false;
-      const why = e instanceof TypeError ? "ブラウザに止められました（TypeError）" : explainError(e, null);
+      const why = e instanceof TypeError ? "ブラウザに止められました" + (provider() === "openai" ? "（キーの間違いでも同じ表示になります）" : "（TypeError）") : explainError(e, null);
       lines.push(`${label} NG: ${why}`);
     }
     show();
@@ -519,7 +566,7 @@ function wireDrop(labelId, inputId, handler) {
 
 wireDrop("tableDrop", "tableFile", loadTableFile);
 wireDrop("reqDrop", "reqFile", loadRequestFile);
-$("extractBtn").addEventListener("click", extractWithClaude);
+$("extractBtn").addEventListener("click", extractFromRequest);
 $("testBtn").addEventListener("click", testConnection);
 $("buildBtn").addEventListener("click", buildSheets);
 $("printBtn").addEventListener("click", () => window.print());
@@ -536,18 +583,36 @@ $("applyGroupInput").addEventListener("click", () => {
   const list = $("groupInput").value.split(/[\s,、，]+/).filter(Boolean);
   setGroupsFromList(list);
 });
+function refreshProviderUI() {
+  const openai = provider() === "openai";
+  $("provider").value = provider();
+  $("openaiModelRow").hidden = !openai;
+  $("openaiModel").value = localStorage.getItem(LS_OPENAI_MODEL) || DEFAULT_OPENAI_MODEL;
+  $("apiKey").value = "";
+  $("apiKey").placeholder = localStorage.getItem(keyName()) ? "保存済み" : openai ? "sk-..." : "sk-ant-...";
+  $("keyHelp").textContent = openai
+    ? "OpenAI（GPT）のAPIキーを使います。キーはこのブラウザ内（localStorage）にだけ保存され、OpenAI の API 以外には送信されません。"
+    : "Claude のAPIキーを使います。キーはこのブラウザ内（localStorage）にだけ保存され、Anthropic の API 以外には送信されません。";
+}
+$("provider").addEventListener("change", () => {
+  localStorage.setItem(LS_PROVIDER, $("provider").value);
+  refreshProviderUI();
+});
+$("openaiModel").addEventListener("change", () => {
+  const v = cleanKey($("openaiModel").value);
+  if (v) localStorage.setItem(LS_OPENAI_MODEL, v);
+  else localStorage.removeItem(LS_OPENAI_MODEL);
+});
 $("saveKey").addEventListener("click", () => {
   const v = cleanKey($("apiKey").value);
-  if (v) localStorage.setItem(LS_KEY, v);
-  $("apiKey").value = "";
-  $("apiKey").placeholder = v ? "保存済み" : "sk-ant-...";
+  if (v) localStorage.setItem(keyName(), v);
+  refreshProviderUI();
 });
 $("clearKey").addEventListener("click", () => {
-  localStorage.removeItem(LS_KEY);
-  $("apiKey").value = "";
-  $("apiKey").placeholder = "sk-ant-...";
+  localStorage.removeItem(keyName());
+  refreshProviderUI();
 });
-if (localStorage.getItem(LS_KEY)) $("apiKey").placeholder = "保存済み";
+refreshProviderUI();
 
 // 旧版のキャッシュを掃除
 for (const k of ["ategami.table.v1", "ategami.table.v2", "ategami.tablePw"]) localStorage.removeItem(k);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>個別仕分け 宛紙メーカー</title>
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
@@ -31,8 +31,20 @@
       </label>
     </div>
     <details class="settings">
-      <summary>依頼書の自動読み取り設定（Claude APIキー）</summary>
-      <p class="muted">依頼書はスキャン画像のため、読み取りに Claude API を使います。キーはこのブラウザ内（localStorage）にだけ保存され、Anthropic の API 以外には送信されません。キーがなくても手入力で宛紙を作れます。</p>
+      <summary>依頼書の自動読み取り設定（AIサービスとAPIキー）</summary>
+      <p class="muted">依頼書はスキャン画像のため、読み取りにAI（Claude または OpenAI の GPT）のAPIを使います。キーがなくても手入力で宛紙を作れます。</p>
+      <div class="row tight">
+        <label for="provider">使うAI</label>
+        <select id="provider">
+          <option value="claude">Claude（Anthropic）</option>
+          <option value="openai">GPT（OpenAI）</option>
+        </select>
+      </div>
+      <div class="row tight" id="openaiModelRow" hidden>
+        <label for="openaiModel">モデル名</label>
+        <input type="text" id="openaiModel" placeholder="gpt-5" autocomplete="off">
+      </div>
+      <p class="muted" id="keyHelp"></p>
       <div class="row">
         <input type="password" id="apiKey" placeholder="sk-ant-..." autocomplete="off">
         <button type="button" id="saveKey" class="secondary">保存</button>
@@ -107,6 +119,6 @@
 <div id="sheets"></div>
 
 
-<script src="app.js?v=7" defer></script>
+<script src="app.js?v=8" defer></script>
 </body>
 </html>
