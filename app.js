@@ -214,13 +214,65 @@ function setGroupsFromList(list) {
 
 /* ---------- 依頼書 ---------- */
 async function loadRequestFile(file) {
-  const buf = await readAsArrayBuffer(file);
-  const mime = file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg");
-  state.req = { name: file.name, mime, base64: bufToBase64(buf) };
-  setStatus("reqStatus", file.name, "ok");
-  $("reqDrop").classList.add("ok");
+  const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  try {
+    if (isPdf) {
+      const buf = await readAsArrayBuffer(file);
+      state.req = { name: file.name, mime: "application/pdf", base64: bufToBase64(buf) };
+      setStatus("reqStatus", file.name, "ok");
+      renderRequestPreview(buf, "application/pdf");
+    } else {
+      // 写真（HEIC など）は API が受け付ける JPEG に変換し、大きすぎない解像度に縮小する
+      setStatus("reqStatus", "画像を変換中…");
+      const blob = await imageToJpeg(file);
+      state.req = { name: file.name, mime: "image/jpeg", base64: bufToBase64(await blob.arrayBuffer()) };
+      setStatus("reqStatus", `${file.name}（JPEGに変換・${Math.round(blob.size / 1024)}KB）`, "ok");
+      renderRequestPreview(null, "image/jpeg");
+    }
+    $("reqDrop").classList.add("ok");
+  } catch (e) {
+    state.req = null;
+    setStatus("reqStatus", "読み込めませんでした: " + (e?.message || e), "err");
+  }
   updateButtons();
-  renderRequestPreview(buf, mime);
+}
+
+const MAX_IMAGE_EDGE = 2400;
+const isHeic = (file) => /hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
+
+async function decodeImage(file) {
+  try {
+    return await createImageBitmap(file); // Safari などは HEIC もそのまま読める
+  } catch (e) {
+    if (!isHeic(file)) throw new Error("画像として読み込めません");
+  }
+  // Chrome などは HEIC を読めないので変換ライブラリを使う（必要なときだけ読み込む）
+  if (!window.heic2any) {
+    await new Promise((ok, ng) => {
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js";
+      s.onload = ok;
+      s.onerror = () => ng(new Error("HEIC変換ライブラリを読み込めませんでした"));
+      document.head.appendChild(s);
+    });
+  }
+  const out = await heic2any({ blob: file, toType: "image/jpeg", quality: 0.92 });
+  return createImageBitmap(Array.isArray(out) ? out[0] : out);
+}
+
+async function imageToJpeg(file) {
+  const bmp = await decodeImage(file);
+  const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  return new Promise((ok, ng) =>
+    canvas.toBlob((b) => (b ? ok(b) : ng(new Error("JPEGに変換できませんでした"))), "image/jpeg", 0.9)
+  );
 }
 
 async function renderRequestPreview(buf, mime) {
@@ -281,7 +333,7 @@ const EXTRACT_PROMPT = `これは京都の「配布物依頼書」のスキャ�
 一つずつ丁寧に確認してください。`;
 
 async function extractWithClaude() {
-  const apiKey = localStorage.getItem(LS_KEY) || $("apiKey").value.trim();
+  const apiKey = cleanKey(localStorage.getItem(LS_KEY) || $("apiKey").value);
   if (!apiKey) {
     setStatus("extractStatus", "APIキーを設定してください（「依頼書の自動読み取り設定」）", "err");
     document.querySelector(".settings").open = true;
@@ -289,9 +341,14 @@ async function extractWithClaude() {
   }
   const btn = $("extractBtn");
   btn.disabled = true;
-  setStatus("extractStatus", "読み取り中…（30秒〜1分ほどかかります）");
+  const started = Date.now();
+  const tick = () =>
+    setStatus("extractStatus", `読み取り中… ${Math.round((Date.now() - started) / 1000)}秒（1〜2分ほどかかります）`);
+  tick();
+  const timer = setInterval(tick, 1000);
+  let Anthropic;
   try {
-    const { default: Anthropic } = await import("https://esm.sh/@anthropic-ai/sdk");
+    ({ default: Anthropic } = await import("https://esm.sh/@anthropic-ai/sdk"));
     const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
     const fileBlock =
       state.req.mime === "application/pdf"
@@ -303,17 +360,17 @@ async function extractWithClaude() {
       output_config: { effort: "high", format: { type: "json_schema", schema: EXTRACT_SCHEMA } },
       messages: [{ role: "user", content: [fileBlock, { type: "text", text: EXTRACT_PROMPT }] }],
     };
+    // ストリーミングで受け取る（考えている間も通信が続くので、長時間の無通信で接続が切られにくい）
     let resp;
     try {
       // 安全機能で断られた場合に別モデルで自動再実行するサーバー側フォールバック
-      resp = await client.beta.messages.create({
-        ...params,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-      });
+      resp = await client.beta.messages
+        .stream({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" })
+        .finalMessage();
     } catch (e) {
-      if (e && e.status === 400) resp = await client.messages.create(params);
-      else throw e;
+      if (e && e.status === 400 && /fallback/i.test(e.message || "")) {
+        resp = await client.messages.stream(params).finalMessage();
+      } else throw e;
     }
     if (resp.stop_reason === "refusal") throw new Error("読み取りを断られました。手入力してください。");
     const text = resp.content.find((b) => b.type === "text")?.text;
@@ -321,12 +378,37 @@ async function extractWithClaude() {
     applyExtraction(JSON.parse(text));
     setStatus("extractStatus", "読み取りました。右の依頼書と見比べて確認してください。", "ok");
   } catch (e) {
-    const msg = e?.status === 401 ? "APIキーが正しくありません" : e?.message || String(e);
-    setStatus("extractStatus", "エラー: " + msg, "err");
+    console.error(e);
+    setStatus("extractStatus", "エラー: " + explainError(e, Anthropic), "err");
   } finally {
+    clearInterval(timer);
     btn.disabled = false;
     updateButtons();
   }
+}
+
+// コピー時に紛れ込む空白・改行・全角文字などを取り除く
+const cleanKey = (s) => String(s || "").replace(/[^\x21-\x7e]/g, "");
+
+function explainError(e, Anthropic) {
+  const status = e?.status;
+  const detail = e?.error?.error?.message || e?.message || String(e);
+  if (Anthropic && e instanceof Anthropic.APIConnectionError) {
+    const cause = e.cause ? `${e.cause.name || ""} ${e.cause.message || ""}`.trim() : "";
+    return (
+      "Claude API（api.anthropic.com）に接続できませんでした。" +
+      "Wi-Fi などのネットワーク、広告ブロックなどのブラウザ拡張機能、会社のセキュリティ設定で止められていないか確認し、もう一度お試しください。" +
+      (cause ? `（詳細: ${cause}）` : "")
+    );
+  }
+  if (status === 401) return "APIキーが正しくありません。設定欄で入れ直してください。";
+  if (status === 403) return "このAPIキーでは利用できません: " + detail;
+  if (status === 413) return "ファイルが大きすぎます。ページ数の少ないPDFか、小さい画像にしてください。";
+  if (status === 429) return "利用上限に達しました。少し待ってからお試しください（" + detail + "）";
+  if (status === 529 || status === 503) return "API が混み合っています。少し待ってからお試しください。";
+  if (status === 400) return "依頼書を送れませんでした: " + detail;
+  if (/ISO-8859-1/.test(detail)) return "APIキーに使えない文字が含まれています。設定欄で入れ直してください。";
+  return detail;
 }
 
 function applyExtraction(d) {
@@ -446,7 +528,7 @@ $("applyGroupInput").addEventListener("click", () => {
   setGroupsFromList(list);
 });
 $("saveKey").addEventListener("click", () => {
-  const v = $("apiKey").value.trim();
+  const v = cleanKey($("apiKey").value);
   if (v) localStorage.setItem(LS_KEY, v);
   $("apiKey").value = "";
   $("apiKey").placeholder = v ? "保存済み" : "sk-ant-...";
