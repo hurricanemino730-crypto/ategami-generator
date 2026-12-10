@@ -2,8 +2,6 @@
 // 依頼書（PDF/画像）＋ 配布テーブル（xlsx）→ リーダーごとの宛紙（B5）
 
 const MODEL = "claude-opus-5-5";
-const LS_TABLE = "ategami.table.v2";
-const LS_PW = "ategami.tablePw";
 const LS_KEY = "ategami.apiKey";
 
 // 配車情報がない宛紙の最下部に入れる連絡先
@@ -98,56 +96,14 @@ async function loadTableFile(file) {
   try {
     const wb = XLSX.read(await readAsArrayBuffer(file), { type: "array" });
     const rows = parseTable(wb);
-    // 手動で選んだ表はこの画面でだけ使う（組み込みの表は上書きしない）
-    state.table = { name: file.name + "（今回だけ使用）", rows };
-    $("unlockBox").hidden = true;
+    // 表は保存せず、この画面でだけ使う（個人名を含むため）
+    state.table = { name: file.name, rows };
     onTableReady();
   } catch (e) {
     setStatus("tableStatus", "読み込みエラー: " + e.message, "err");
   }
 }
 
-/* 組み込みの表（table.enc.json）: 初回だけパスワードで復号し、以後はこのブラウザに保存 */
-let builtinFile = null;
-
-async function initBuiltinTable() {
-  try {
-    const res = await fetch("table.enc.json", { cache: "no-cache" });
-    if (!res.ok) throw new Error(res.status);
-    builtinFile = await res.json();
-  } catch {
-    setStatus("tableStatus", "組み込みの表を読み込めませんでした。下の「別の表ファイルを使う」から選んでください。", "err");
-    return;
-  }
-  let cached = null;
-  try { cached = JSON.parse(localStorage.getItem(LS_TABLE) || "null"); } catch { /* ignore */ }
-  if (cached && cached.version === builtinFile.updated && Array.isArray(cached.rows)) {
-    state.table = { name: cached.name, rows: cached.rows };
-    return onTableReady();
-  }
-  const pw = localStorage.getItem(LS_PW);
-  if (pw && (await unlockBuiltin(pw, true))) return;
-  $("unlockBox").hidden = false;
-  setStatus("tableStatus", cached ? "表が更新されました。パスワードを入力してください。" : "初回だけパスワードを入力してください。");
-}
-
-async function unlockBuiltin(pw, silent) {
-  if (!builtinFile) return false;
-  try {
-    const payload = await TableCrypto.decrypt(builtinFile, pw);
-    const rows = parseAoa(payload.aoa);
-    state.table = { name: payload.name || builtinFile.name, rows };
-    localStorage.setItem(LS_TABLE, JSON.stringify({ version: builtinFile.updated, ...state.table }));
-    localStorage.setItem(LS_PW, pw);
-    $("unlockBox").hidden = true;
-    onTableReady();
-    return true;
-  } catch {
-    if (!silent) setStatus("tableStatus", "パスワードが違います", "err");
-    else localStorage.removeItem(LS_PW);
-    return false;
-  }
-}
 
 function onTableReady() {
   const { name, rows } = state.table;
@@ -593,13 +549,5 @@ $("clearKey").addEventListener("click", () => {
 });
 if (localStorage.getItem(LS_KEY)) $("apiKey").placeholder = "保存済み";
 
-const doUnlock = () => unlockBuiltin($("tablePw").value.trim(), false);
-$("unlockBtn").addEventListener("click", doUnlock);
-$("tablePw").addEventListener("keydown", (e) => e.key === "Enter" && doUnlock());
-$("forgetTable").addEventListener("click", () => {
-  localStorage.removeItem(LS_TABLE);
-  localStorage.removeItem(LS_PW);
-  location.reload();
-});
-localStorage.removeItem("ategami.table.v1"); // 旧版のキャッシュ
-initBuiltinTable();
+// 旧版のキャッシュを掃除
+for (const k of ["ategami.table.v1", "ategami.table.v2", "ategami.tablePw"]) localStorage.removeItem(k);
