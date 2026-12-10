@@ -362,6 +362,7 @@ async function extractWithClaude() {
     };
     // ストリーミングで受け取る（考えている間も通信が続くので、長時間の無通信で接続が切られにくい）
     let resp;
+    const plain = () => client.messages.stream(params).finalMessage();
     try {
       // 安全機能で断られた場合に別モデルで自動再実行するサーバー側フォールバック
       resp = await client.beta.messages
@@ -369,7 +370,12 @@ async function extractWithClaude() {
         .finalMessage();
     } catch (e) {
       if (e && e.status === 400 && /fallback/i.test(e.message || "")) {
-        resp = await client.messages.stream(params).finalMessage();
+        resp = await plain();
+      } else if (Anthropic && e instanceof Anthropic.APIConnectionError) {
+        // 接続エラーのときは beta 機能を使わない通常の送り方でもう一度試す
+        console.warn("beta request failed, retrying plain", e);
+        setStatus("extractStatus", "接続エラーのため、通常の方式でやり直しています…");
+        resp = await plain();
       } else throw e;
     }
     if (resp.stop_reason === "refusal") throw new Error("読み取りを断られました。手入力してください。");
@@ -379,7 +385,7 @@ async function extractWithClaude() {
     setStatus("extractStatus", "読み取りました。右の依頼書と見比べて確認してください。", "ok");
   } catch (e) {
     console.error(e);
-    setStatus("extractStatus", "エラー: " + explainError(e, Anthropic), "err");
+    setStatus("extractStatus", `エラー（${Math.round((Date.now() - started) / 1000)}秒後）: ` + explainError(e, Anthropic), "err");
   } finally {
     clearInterval(timer);
     btn.disabled = false;
@@ -409,6 +415,39 @@ function explainError(e, Anthropic) {
   if (status === 400) return "依頼書を送れませんでした: " + detail;
   if (/ISO-8859-1/.test(detail)) return "APIキーに使えない文字が含まれています。設定欄で入れ直してください。";
   return detail;
+}
+
+async function testConnection() {
+  const apiKey = cleanKey(localStorage.getItem(LS_KEY) || $("apiKey").value);
+  const out = $("extractStatus");
+  const lines = [];
+  const show = () => setStatus("extractStatus", lines.join(" ／ "));
+  // 1) api.anthropic.com に届くか（応答の中身は見ず、接続できるかだけ調べる）
+  try {
+    const t = Date.now();
+    await fetch("https://api.anthropic.com/", { mode: "no-cors", cache: "no-store" });
+    lines.push(`① 通信OK（${Date.now() - t}ms）`);
+  } catch (e) {
+    lines.push("① 通信NG: ブラウザが api.anthropic.com への接続を止めています（拡張機能・ネットワーク設定を確認）");
+    show();
+    out.className = "muted status-err";
+    return;
+  }
+  show();
+  if (!apiKey) { lines.push("② APIキー未設定"); show(); return; }
+  // 2) キーで短い問い合わせ
+  try {
+    const { default: Anthropic } = await import("https://esm.sh/@anthropic-ai/sdk");
+    const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 0 });
+    const t = Date.now();
+    await client.messages.create({ model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "OKとだけ答えて" }] });
+    lines.push(`② APIキーOK（${Date.now() - t}ms）`);
+    out.className = "muted status-ok";
+  } catch (e) {
+    lines.push("② " + explainError(e, null));
+    out.className = "muted status-err";
+  }
+  show();
 }
 
 function applyExtraction(d) {
@@ -512,6 +551,7 @@ function wireDrop(labelId, inputId, handler) {
 wireDrop("tableDrop", "tableFile", loadTableFile);
 wireDrop("reqDrop", "reqFile", loadRequestFile);
 $("extractBtn").addEventListener("click", extractWithClaude);
+$("testBtn").addEventListener("click", testConnection);
 $("buildBtn").addEventListener("click", buildSheets);
 $("printBtn").addEventListener("click", () => window.print());
 $("selAll").addEventListener("click", () => {
