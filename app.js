@@ -346,36 +346,27 @@ async function extractWithClaude() {
     setStatus("extractStatus", `読み取り中… ${Math.round((Date.now() - started) / 1000)}秒（1〜2分ほどかかります）`);
   tick();
   const timer = setInterval(tick, 1000);
-  let Anthropic;
+  const Anthropic = null;
   try {
-    ({ default: Anthropic } = await import("https://esm.sh/@anthropic-ai/sdk"));
-    const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
     const fileBlock =
       state.req.mime === "application/pdf"
         ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: state.req.base64 } }
         : { type: "image", source: { type: "base64", media_type: state.req.mime, data: state.req.base64 } };
     const params = {
       model: MODEL,
-      max_tokens: 16000,
+      max_tokens: 8000,
       output_config: { effort: "high", format: { type: "json_schema", schema: EXTRACT_SCHEMA } },
       messages: [{ role: "user", content: [fileBlock, { type: "text", text: EXTRACT_PROMPT }] }],
     };
-    // ストリーミングで受け取る（考えている間も通信が続くので、長時間の無通信で接続が切られにくい）
     let resp;
-    const plain = () => client.messages.stream(params).finalMessage();
     try {
-      // 安全機能で断られた場合に別モデルで自動再実行するサーバー側フォールバック
-      resp = await client.beta.messages
-        .stream({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" })
-        .finalMessage();
+      // 安全機能で断られた場合に別モデルで自動再実行するサーバー側フォールバック（beta）
+      resp = await rawMessages(apiKey, { ...params, fallbacks: "default" }, "server-side-fallback-2026-07-01");
     } catch (e) {
-      if (e && e.status === 400 && /fallback/i.test(e.message || "")) {
-        resp = await plain();
-      } else if (Anthropic && e instanceof Anthropic.APIConnectionError) {
-        // 接続エラーのときは beta 機能を使わない通常の送り方でもう一度試す
-        console.warn("beta request failed, retrying plain", e);
-        setStatus("extractStatus", "接続エラーのため、通常の方式でやり直しています…");
-        resp = await plain();
+      if (e?.status === 400 && /fallback/i.test(e.message || "") || e instanceof TypeError) {
+        // beta 機能が使えない／止められる環境では通常の送り方でやり直す
+        console.warn("retrying without beta", e);
+        resp = await rawMessages(apiKey, params);
       } else throw e;
     }
     if (resp.stop_reason === "refusal") throw new Error("読み取りを断られました。手入力してください。");
@@ -399,8 +390,8 @@ const cleanKey = (s) => String(s || "").replace(/[^\x21-\x7e]/g, "");
 function explainError(e, Anthropic) {
   const status = e?.status;
   const detail = e?.error?.error?.message || e?.message || String(e);
-  if (Anthropic && e instanceof Anthropic.APIConnectionError) {
-    const cause = e.cause ? `${e.cause.name || ""} ${e.cause.message || ""}`.trim() : "";
+  if (e instanceof TypeError || (Anthropic && e instanceof Anthropic.APIConnectionError)) {
+    const cause = e.cause ? `${e.cause.name || ""} ${e.cause.message || ""}`.trim() : `${e.name}: ${e.message}`;
     return (
       "Claude API（api.anthropic.com）に接続できませんでした。" +
       "Wi-Fi などのネットワーク、広告ブロックなどのブラウザ拡張機能、会社のセキュリティ設定で止められていないか確認し、もう一度お試しください。" +
@@ -417,37 +408,59 @@ function explainError(e, Anthropic) {
   return detail;
 }
 
+// SDK を使わず、必要最小限のヘッダーで Messages API を呼ぶ
+async function rawMessages(apiKey, body, beta) {
+  const headers = {
+    "content-type": "application/json",
+    "x-api-key": apiKey,
+    "anthropic-version": "2023-06-01",
+    "anthropic-dangerous-direct-browser-access": "true",
+  };
+  if (beta) headers["anthropic-beta"] = beta;
+  const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data?.error?.message || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
 async function testConnection() {
   const apiKey = cleanKey(localStorage.getItem(LS_KEY) || $("apiKey").value);
   const out = $("extractStatus");
   const lines = [];
-  const show = () => setStatus("extractStatus", lines.join(" ／ "));
-  // 1) api.anthropic.com に届くか（応答の中身は見ず、接続できるかだけ調べる）
+  const show = (cls) => { setStatus("extractStatus", lines.join(" ／ ")); if (cls) out.className = "muted " + cls; };
   try {
     const t = Date.now();
     await fetch("https://api.anthropic.com/", { mode: "no-cors", cache: "no-store" });
     lines.push(`① 通信OK（${Date.now() - t}ms）`);
-  } catch (e) {
-    lines.push("① 通信NG: ブラウザが api.anthropic.com への接続を止めています（拡張機能・ネットワーク設定を確認）");
+  } catch {
+    lines.push("① 通信NG: api.anthropic.com に接続できません");
+    return show("status-err");
+  }
+  show();
+  if (!apiKey) { lines.push("APIキー未設定"); return show("status-err"); }
+  const tiny = { model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "OKとだけ答えて" }] };
+  const tries = [
+    ["② 最小ヘッダー", () => rawMessages(apiKey, tiny)],
+    ["③ betaヘッダー付き", () => rawMessages(apiKey, tiny, "server-side-fallback-2026-07-01")],
+  ];
+  let allOk = true;
+  for (const [label, fn] of tries) {
+    try {
+      const t = Date.now();
+      await fn();
+      lines.push(`${label} OK（${Date.now() - t}ms）`);
+    } catch (e) {
+      allOk = false;
+      const why = e instanceof TypeError ? "ブラウザに止められました（TypeError）" : explainError(e, null);
+      lines.push(`${label} NG: ${why}`);
+    }
     show();
-    out.className = "muted status-err";
-    return;
   }
-  show();
-  if (!apiKey) { lines.push("② APIキー未設定"); show(); return; }
-  // 2) キーで短い問い合わせ
-  try {
-    const { default: Anthropic } = await import("https://esm.sh/@anthropic-ai/sdk");
-    const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 0 });
-    const t = Date.now();
-    await client.messages.create({ model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "OKとだけ答えて" }] });
-    lines.push(`② APIキーOK（${Date.now() - t}ms）`);
-    out.className = "muted status-ok";
-  } catch (e) {
-    lines.push("② " + explainError(e, null));
-    out.className = "muted status-err";
-  }
-  show();
+  show(allOk ? "status-ok" : "status-err");
 }
 
 function applyExtraction(d) {
