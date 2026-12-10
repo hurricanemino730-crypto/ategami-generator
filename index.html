@@ -19,11 +19,20 @@
   <section class="card">
     <h2><span class="num">1</span>ファイルを読み込む</h2>
     <div class="grid2">
-      <label class="drop" id="tableDrop">
-        <input type="file" id="tableFile" accept=".xlsx,.xls,.csv">
-        <strong>配布テーブル（table.xlsx）</strong>
-        <span id="tableStatus" class="muted">未読込（前回の表はブラウザに保存されます）</span>
-      </label>
+      <div class="drop" id="tableDrop">
+        <strong>配布テーブル（サイトに組み込み済み）</strong>
+        <span id="tableStatus" class="muted">組み込みの表を確認中…</span>
+        <div id="unlockBox" class="row tight" hidden>
+          <input type="password" id="tablePw" placeholder="パスワード" autocomplete="current-password" class="grow">
+          <button type="button" id="unlockBtn" class="small">開く</button>
+        </div>
+        <details class="mini">
+          <summary>別の表ファイルを使う・表を消す</summary>
+          <p class="muted">選んだファイルはこの画面でだけ使います。組み込みの表を更新するときは <a href="encrypt.html">管理用ページ</a> を使ってください。</p>
+          <input type="file" id="tableFile" accept=".xlsx,.xls,.csv">
+          <p><button type="button" id="forgetTable" class="secondary small">このブラウザから表とパスワードを消す</button></p>
+        </details>
+      </div>
       <label class="drop" id="reqDrop">
         <input type="file" id="reqFile" accept=".pdf,image/*">
         <strong>配布依頼書（PDF / 画像）</strong>
@@ -105,6 +114,7 @@
 
 <div id="sheets"></div>
 
+<script src="tablecrypt.js" defer></script>
 <script src="app.js" defer></script>
 </body>
 </html>

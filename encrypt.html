@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>配布テーブルの暗号化（管理用）</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="tablecrypt.js"></script>
+</head>
+<body>
+<header class="app-header">
+  <h1>配布テーブルの暗号化（管理用）</h1>
+  <p>table.xlsx を更新したときに使います。ファイルはこのブラウザの中だけで暗号化され、どこにも送信されません。</p>
+</header>
+<main class="app">
+  <section class="card">
+    <div class="field">
+      <label>1. 新しい table.xlsx</label>
+      <input type="file" id="file" accept=".xlsx,.xls,.csv">
+    </div>
+    <div class="field">
+      <label>2. パスワード（今までと同じものにすると、利用者はパスワードを入れ直さずに使えます）</label>
+      <div class="row tight">
+        <input type="password" id="pw1" placeholder="パスワード" autocomplete="new-password">
+        <input type="password" id="pw2" placeholder="もう一度" autocomplete="new-password">
+      </div>
+    </div>
+    <div class="row">
+      <button type="button" id="go">暗号化して table.enc.json を保存</button>
+      <span id="status" class="muted"></span>
+    </div>
+  </section>
+  <section class="card">
+    <h2>3. サイトに反映する</h2>
+    <p>保存した <code>table.enc.json</code> を、GitHub のリポジトリにある同名ファイルと置き換えてください。</p>
+    <ul class="muted">
+      <li>GitHub の画面なら：リポジトリを開く →「Add file」→「Upload files」→ table.enc.json をドロップ →「Commit changes」</li>
+      <li>1〜2分でサイトに反映されます</li>
+    </ul>
+    <p><a href="./">← 宛紙メーカーに戻る</a></p>
+  </section>
+</main>
+<script>
+const st = (t, ok) => { const e = document.getElementById("status"); e.textContent = t; e.className = "muted " + (ok ? "status-ok" : "status-err"); };
+document.getElementById("go").addEventListener("click", async () => {
+  const f = document.getElementById("file").files[0];
+  const p1 = document.getElementById("pw1").value, p2 = document.getElementById("pw2").value;
+  if (!f) return st("table.xlsx を選んでください");
+  if (p1.length < 8) return st("パスワードは8文字以上にしてください");
+  if (p1 !== p2) return st("パスワードが一致しません");
+  try {
+    const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: null, raw: true });
+    if (!aoa.some((r) => r && r.some((c) => /グループ/.test(String(c ?? ""))))) throw new Error("配布グループNo の列が見つかりません");
+    const out = await TableCrypto.encrypt({ name: f.name, aoa }, p1);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(out)], { type: "application/json" }));
+    a.download = "table.enc.json";
+    a.click();
+    st("table.enc.json を保存しました。下の手順でサイトに反映してください。", true);
+  } catch (e) {
+    st("エラー: " + e.message);
+  }
+});
+</script>
+</body>
+</html>

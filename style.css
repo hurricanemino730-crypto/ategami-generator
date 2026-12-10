@@ -102,3 +102,7 @@ input[type=number] { width: 70px; }
 @media (max-width: 860px) {
   .grid2, .split { grid-template-columns: 1fr; }
 }
+.drop .mini { font-size: 13px; margin-top: 4px; }
+.drop .mini summary { cursor: pointer; color: var(--accent); }
+.drop { cursor: default; }
+[hidden] { display: none !important; }
