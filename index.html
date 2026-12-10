@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>個別仕分け 宛紙メーカー</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+</head>
+<body>
+<header class="app-header no-print">
+  <h1>個別仕分け 宛紙メーカー</h1>
+  <p>配布依頼書と配布テーブルから、リーダーごとの宛紙（B5）を作成します。</p>
+</header>
+
+<main class="app no-print">
+  <!-- STEP 1 -->
+  <section class="card">
+    <h2><span class="num">1</span>ファイルを読み込む</h2>
+    <div class="grid2">
+      <label class="drop" id="tableDrop">
+        <input type="file" id="tableFile" accept=".xlsx,.xls,.csv">
+        <strong>配布テーブル（table.xlsx）</strong>
+        <span id="tableStatus" class="muted">未読込（前回の表はブラウザに保存されます）</span>
+      </label>
+      <label class="drop" id="reqDrop">
+        <input type="file" id="reqFile" accept=".pdf,image/*">
+        <strong>配布依頼書（PDF / 画像）</strong>
+        <span id="reqStatus" class="muted">未読込</span>
+      </label>
+    </div>
+    <details class="settings">
+      <summary>依頼書の自動読み取り設定（Claude APIキー）</summary>
+      <p class="muted">依頼書はスキャン画像のため、読み取りに Claude API を使います。キーはこのブラウザ内（localStorage）にだけ保存され、Anthropic の API 以外には送信されません。キーがなくても手入力で宛紙を作れます。</p>
+      <div class="row">
+        <input type="password" id="apiKey" placeholder="sk-ant-..." autocomplete="off">
+        <button type="button" id="saveKey" class="secondary">保存</button>
+        <button type="button" id="clearKey" class="secondary">削除</button>
+      </div>
+    </details>
+    <div class="row">
+      <button type="button" id="extractBtn" disabled>依頼書を自動で読み取る</button>
+      <span id="extractStatus" class="muted"></span>
+    </div>
+  </section>
+
+  <!-- STEP 2 -->
+  <section class="card">
+    <h2><span class="num">2</span>依頼書の内容を確認・修正</h2>
+    <div class="split">
+      <div class="form">
+        <div class="field">
+          <label>日付</label>
+          <div class="row tight">
+            <input type="number" id="month" min="1" max="12" placeholder="11"> 月
+            <input type="number" id="day" min="1" max="31" placeholder="7"> 日号
+          </div>
+        </div>
+        <div class="field">
+          <label for="brand">銘柄（スポンサー名・広告主）</label>
+          <input type="text" id="brand" placeholder="成基学園">
+        </div>
+        <div class="field">
+          <label for="size">サイズ</label>
+          <input type="text" id="size" placeholder="B4" list="sizeList">
+          <datalist id="sizeList">
+            <option>A5</option><option>A4</option><option>A3</option><option>A2</option><option>A1</option>
+            <option>B5</option><option>B4</option><option>B3</option><option>B2</option><option>B1</option>
+          </datalist>
+        </div>
+        <div class="field">
+          <label>配布（テーブルの「配布」列で絞り込み）</label>
+          <div id="typeBox" class="row tight wrap"><span class="muted">テーブルを読み込むと表示されます</span></div>
+        </div>
+        <div class="field">
+          <label>配布グループNo（依頼書で丸がついている番号）</label>
+          <div class="row tight wrap">
+            <button type="button" class="secondary small" id="selAll">すべて選択</button>
+            <button type="button" class="secondary small" id="selNone">すべて解除</button>
+            <input type="text" id="groupInput" placeholder="番号を直接入力（例: 313, 325 401）" class="grow">
+            <button type="button" class="secondary small" id="applyGroupInput">反映</button>
+          </div>
+          <div id="groupBox" class="chips"><span class="muted">テーブルを読み込むと、テーブル内のグループNoが表示されます</span></div>
+          <p id="unmatched" class="warn"></p>
+        </div>
+      </div>
+      <div class="preview-src">
+        <div id="reqPreview" class="muted">依頼書を読み込むとここに表示されます</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 3 -->
+  <section class="card">
+    <h2><span class="num">3</span>宛紙を作成</h2>
+    <div class="row">
+      <button type="button" id="buildBtn">宛紙を作成</button>
+      <button type="button" id="printBtn" class="secondary" disabled>印刷 / PDFで保存</button>
+      <span id="buildStatus" class="muted"></span>
+    </div>
+    <p class="muted">印刷ダイアログで用紙サイズ「B5（JIS）」、余白「なし」、倍率100% を選んでください。PDFとして保存もできます。</p>
+  </section>
+</main>
+
+<div id="sheets"></div>
+
+<script src="app.js" defer></script>
+</body>
+</html>

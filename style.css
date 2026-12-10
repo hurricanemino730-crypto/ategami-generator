@@ -1,0 +1,104 @@
+:root {
+  --ink: #1f2933;
+  --muted: #6b7680;
+  --line: #d9dee3;
+  --bg: #f4f6f8;
+  --accent: #1e5aa8;
+  --accent-soft: #e6eef9;
+  --warn: #b4441c;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+.app-header { padding: 24px 32px 8px; max-width: 1200px; margin: 0 auto; }
+.app-header h1 { margin: 0 0 4px; font-size: 22px; }
+.app-header p { margin: 0; color: var(--muted); }
+.app { max-width: 1200px; margin: 0 auto; padding: 8px 32px 32px; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; margin: 16px 0; }
+.card h2 { font-size: 17px; margin: 0 0 14px; display: flex; align-items: center; gap: 10px; }
+.num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 14px; }
+.muted { color: var(--muted); font-size: 13px; }
+.warn { color: var(--warn); font-size: 13px; margin: 6px 0 0; min-height: 1em; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.drop { display: flex; flex-direction: column; gap: 6px; border: 2px dashed var(--line); border-radius: 8px; padding: 16px; cursor: pointer; transition: border-color .15s, background .15s; }
+.drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop.ok { border-style: solid; border-color: #3c8d5a; }
+.drop input { font-size: 13px; }
+.row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.row.tight { gap: 6px; margin-top: 0; }
+.row.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 180px; }
+button { font: inherit; font-size: 14px; padding: 9px 16px; border-radius: 7px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+button.secondary { background: #fff; color: var(--accent); }
+button.small { padding: 4px 10px; font-size: 13px; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+input[type=text], input[type=password], input[type=number] { font: inherit; font-size: 14px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; }
+input[type=number] { width: 70px; }
+#apiKey { flex: 1; }
+.settings { margin-top: 14px; font-size: 14px; }
+.settings summary { cursor: pointer; color: var(--accent); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.field { margin-bottom: 14px; }
+.field > label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.field input[type=text]#brand, .field input[type=text]#size { width: 100%; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; max-height: 320px; overflow: auto; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; cursor: pointer; user-select: none; background: #fff; }
+.chip input { display: none; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip small { opacity: .7; }
+.typechip { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; margin-right: 10px; }
+.preview-src { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: #fafbfc; max-height: 720px; overflow: auto; }
+.preview-src canvas, .preview-src img { width: 100%; height: auto; display: block; }
+.status-ok { color: #3c8d5a; }
+.status-err { color: var(--warn); }
+
+/* ===== 宛紙（B5 JIS: 182 x 257 mm） ===== */
+#sheets { display: flex; flex-wrap: wrap; gap: 20px; justify-content: center; padding: 0 32px 48px; }
+.sheet {
+  width: 182mm; height: 257mm; flex: none;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0,0,0,.18);
+  padding: 15mm 10mm 10mm;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-evenly;
+  font-family: "MS Gothic", "ＭＳ ゴシック", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color: #000;
+  text-align: center;
+  line-height: 1.15;
+  overflow: hidden;
+  page-break-after: always; break-after: page;
+}
+.sheet .l { white-space: nowrap; }
+.sheet .date  { font-size: 36pt; }
+.sheet .brand { font-size: 28pt; }
+.sheet .kind  { font-size: 28pt; }
+.sheet .ban   { font-size: 28pt; }
+.sheet .lab   { font-size: 26pt; }
+.sheet .group .v { font-size: 42pt; }
+.sheet .leader { font-size: 36pt; }
+.sheet .leader .sama { font-size: 26pt; }
+.sheet .area .lab, .sheet .count .lab { font-size: 36pt; }
+.sheet .area .v  { font-size: 56pt; }
+.sheet .count .v { font-size: 68pt; }
+.sheet .car {
+  font-size: 40pt; font-weight: 900;
+  font-family: "HGS創英角ゴシックUB", "HGS創英角ｺﾞｼｯｸUB", "Hiragino Sans", "Hiragino Kaku Gothic StdN", sans-serif;
+}
+.sheet .car { font-weight: 900; -webkit-text-stroke: .6px #000; }
+.sheet .contact { font-size: 16pt; line-height: 1.5; }
+.sheet .fit { display: inline-block; transform-origin: center; }
+
+@media print {
+  @page { size: 182mm 257mm; margin: 0; }
+  body { background: #fff; }
+  .no-print { display: none !important; }
+  #sheets { display: block; padding: 0; }
+  .sheet { box-shadow: none; margin: 0; }
+  .sheet:last-child { page-break-after: auto; break-after: auto; }
+}
+@media (max-width: 860px) {
+  .grid2, .split { grid-template-columns: 1fr; }
+}

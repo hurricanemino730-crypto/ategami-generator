@@ -1,0 +1,8 @@
+# 個人情報・業務データはリポジトリに入れない
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*.docx
+_test/
+.DS_Store
