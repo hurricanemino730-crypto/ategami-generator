@@ -58,6 +58,12 @@
 3. リポジトリの **Settings → Pages** で「Branch: main / (root)」を選んで保存
 4. 数分後に `https://<ユーザー名>.github.io/ategami-generator/` で開けます
 
+## 使う人にAPIキーを入力させない（中継サーバー）
+
+会社の OpenAI API キーを Cloudflare Workers（無料）に置き、サイトからはキーなしで使えるようにできます。
+手順は [worker/SETUP.md](worker/SETUP.md)、設定は `config.js` の `ATEGAMI_PROXY_URL` です。
+**会社のキーをこのサイト（公開）に直接書かないでください。** 誰でも見られてしまいます。
+
 ## 配布テーブルについて
 
 表の1行目（見出し）には `配布 / 版 / 配布グループNo / リーダー / 地区№ / 部数 / 配車` の列が必要です。

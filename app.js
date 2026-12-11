@@ -7,10 +7,11 @@ const LS_OPENAI_KEY = "ategami.openaiKey";
 const LS_OPENAI_MODEL = "ategami.openaiModel";
 const LS_PROVIDER = "ategami.provider";
 const DEFAULT_OPENAI_MODEL = "gpt-5";
-const provider = () => (localStorage.getItem(LS_PROVIDER) === "openai" ? "openai" : "claude");
+const PROXY_URL = (window.ATEGAMI_PROXY_URL || "").trim();
+const provider = () => PROXY_URL ? "proxy" :  (localStorage.getItem(LS_PROVIDER) === "openai" ? "openai" : "claude");
 const keyName = () => (provider() === "openai" ? LS_OPENAI_KEY : LS_KEY);
 const openaiModel = () => cleanKey($("openaiModel")?.value) || localStorage.getItem(LS_OPENAI_MODEL) || DEFAULT_OPENAI_MODEL;
-const providerLabel = () => (provider() === "openai" ? "OpenAI API（api.openai.com）" : "Claude API（api.anthropic.com）");
+const providerLabel = () => (provider() === "proxy" ? "読み取りサーバー" : provider() === "openai" ? "OpenAI API（api.openai.com）" : "Claude API（api.anthropic.com）");
 
 // 配車情報がない宛紙の最下部に入れる連絡先
 const CONTACT_LINES = [
@@ -297,7 +298,7 @@ const EXTRACT_PROMPT = `これは京都の「配布物依頼書」のスキャ�
 一つずつ丁寧に確認してください。`;
 
 async function extractFromRequest() {
-  const apiKey = cleanKey(localStorage.getItem(keyName()) || $("apiKey").value);
+  const apiKey = PROXY_URL ? "proxy" : cleanKey(localStorage.getItem(keyName()) || $("apiKey").value);
   if (!apiKey) {
     setStatus("extractStatus", "APIキーを設定してください（「依頼書の自動読み取り設定」）", "err");
     document.querySelector(".settings").open = true;
@@ -312,7 +313,7 @@ async function extractFromRequest() {
   const timer = setInterval(tick, 1000);
   const Anthropic = null;
   try {
-    const text = provider() === "openai" ? await extractOpenAI(apiKey) : await extractClaude(apiKey);
+    const text = provider() === "proxy" ? await extractOpenAI(null) : provider() === "openai" ? await extractOpenAI(apiKey) : await extractClaude(apiKey);
     if (!text) throw new Error("読み取り結果が空でした");
     applyExtraction(JSON.parse(text));
     setStatus("extractStatus", "読み取りました。右の依頼書と見比べて確認してください。", "ok");
@@ -369,10 +370,12 @@ async function extractOpenAI(apiKey) {
 
 // SDK を使わず Chat Completions API を直接呼ぶ
 async function openaiChat(apiKey, body) {
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+  // 中継サーバー経由のときはキーもモデル名も送らない（サーバー側で付ける）
+  const viaProxy = provider() === "proxy";
+  const res = await fetch(viaProxy ? PROXY_URL : "https://api.openai.com/v1/chat/completions", {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify(body),
+    headers: viaProxy ? { "content-type": "application/json" } : { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify(viaProxy ? { messages: body.messages, response_format: body.response_format } : body),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -429,13 +432,13 @@ async function rawMessages(apiKey, body, beta) {
 }
 
 async function testConnection() {
-  const apiKey = cleanKey(localStorage.getItem(keyName()) || $("apiKey").value);
+  const apiKey = PROXY_URL ? "proxy" : cleanKey(localStorage.getItem(keyName()) || $("apiKey").value);
   const out = $("extractStatus");
   const lines = [];
   const show = (cls) => { setStatus("extractStatus", lines.join(" ／ ")); if (cls) out.className = "muted " + cls; };
   try {
     const t = Date.now();
-    await fetch(provider() === "openai" ? "https://api.openai.com/" : "https://api.anthropic.com/", { mode: "no-cors", cache: "no-store" });
+    await fetch(provider() === "proxy" ? PROXY_URL : provider() === "openai" ? "https://api.openai.com/" : "https://api.anthropic.com/", { mode: "no-cors", cache: "no-store" });
     lines.push(`① 通信OK（${Date.now() - t}ms）`);
   } catch {
     lines.push("① 通信NG: " + providerLabel() + " に接続できません");
@@ -444,7 +447,7 @@ async function testConnection() {
   show();
   if (!apiKey) { lines.push("APIキー未設定"); return show("status-err"); }
   const tries =
-    provider() === "openai"
+    provider() === "proxy" || provider() === "openai"
       ? [["② API呼び出し", () => openaiChat(apiKey, { model: openaiModel(), messages: [{ role: "user", content: "OKとだけ答えて" }] })]]
       : [
           ["② 最小ヘッダー", () => rawMessages(apiKey, { model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "OKとだけ答えて" }] })],
@@ -584,6 +587,7 @@ $("applyGroupInput").addEventListener("click", () => {
   setGroupsFromList(list);
 });
 function refreshProviderUI() {
+  if (PROXY_URL) { document.querySelector(".settings").hidden = true; return; }
   const openai = provider() === "openai";
   $("provider").value = provider();
   $("openaiModelRow").hidden = !openai;
