@@ -61,6 +61,14 @@
   <!-- STEP 2 -->
   <section class="card">
     <h2><span class="num">2</span>依頼書の内容を確認・修正</h2>
+    <div id="notesPanel" class="notes empty">
+      <div class="notes-title">依頼書の「備考」「プロシード使用欄」</div>
+      <div class="notes-grid">
+        <label>備考<textarea id="noteRemarks" rows="2" placeholder="書き込みなし"></textarea></label>
+        <label>プロシード使用欄<textarea id="noteProceed" rows="2" placeholder="書き込みなし"></textarea></label>
+      </div>
+      <p id="notesHint" class="muted">依頼書を読み込むと、ここに書き込みを表示します。読み間違いがあれば直接修正できます。</p>
+    </div>
     <div class="split">
       <div class="form">
         <div class="field">
@@ -107,6 +115,7 @@
   <!-- STEP 3 -->
   <section class="card">
     <h2><span class="num">3</span>宛紙を作成</h2>
+    <div id="notesBanner" class="notes-banner" hidden></div>
     <div class="row">
       <button type="button" id="buildBtn">宛紙を作成</button>
       <button type="button" id="printBtn" class="secondary" disabled>印刷 / PDFで保存</button>
@@ -119,8 +128,8 @@
 <div id="sheets"></div>
 
 
-<script src="excelreq.js?v=12"></script>
+<script src="excelreq.js?v=13"></script>
 <script src="config.js?v=10"></script>
-<script src="app.js?v=12" defer></script>
+<script src="app.js?v=13" defer></script>
 </body>
 </html>

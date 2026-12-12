@@ -180,6 +180,8 @@ function setGroupsFromList(list) {
 }
 
 /* ---------- 依頼書 ---------- */
+["noteRemarks", "noteProceed"].forEach((id) => $(id).addEventListener("input", renderNotes));
+
 async function loadRequestFile(file) {
   const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
   const isExcel = /\.(xlsm|xlsx|xls)$/i.test(file.name);
@@ -198,6 +200,7 @@ async function loadRequestFile(file) {
       ].filter(Boolean).join(" ／ ");
       setStatus("reqStatus", `${file.name}（Excelから読み取りました）`, "ok");
       setStatus("extractStatus", d.warnings.length ? "読み取りました。確認してください: " + d.warnings.join(" ／ ") : `読み取りました: ${found}。内容を確認してください。`, d.warnings.length ? "" : "ok");
+      if (d.remarks || d.proceed_note) setStatus("extractStatus", $("extractStatus").textContent + " ／ ⚠ 備考・プロシード使用欄に書き込みがあります", "");
       $("reqPreview").innerHTML = `<p class="muted">Excelファイルから直接読み取りました（AIは使っていません）。<br>${esc(found)}</p>`;
     } else if (isPdf) {
       const buf = await readAsArrayBuffer(file);
@@ -300,8 +303,16 @@ const EXTRACT_SCHEMA = {
       items: { type: "integer" },
       description: "配布グループNo欄で丸で囲まれている（チェックが入っている）番号すべて",
     },
+    remarks: {
+      type: "string",
+      description: "「備考」欄の手書き・印字の文字を、見えるとおりそのまま書き写したもの。書き込みがなければ空文字",
+    },
+    proceed_note: {
+      type: "string",
+      description: "「プロシード使用欄」（左端の縦書き見出し）の手書き・印字の文字を、見えるとおりそのまま書き写したもの。書き込みがなければ空文字",
+    },
   },
-  required: ["month", "day", "sponsor", "size", "distribution", "group_numbers"],
+  required: ["month", "day", "sponsor", "size", "distribution", "group_numbers", "remarks", "proceed_note"],
   additionalProperties: false,
 };
 
@@ -312,6 +323,10 @@ const EXTRACT_PROMPT = `これは京都の「配布物依頼書」のスキャ�
 - size: 「折込種別」のチラシ欄で丸がついている、または「その他サイズ」に手書きで書かれて丸がついているサイズ（例: B4）。手書きの「B」は「D」に見えることがありますが、用紙サイズは A か B です
 - distribution: 「戸建・集合・リビング同配・飛出折込」のうち丸で囲まれたもの。どれにも丸がなければ「指定なし」
 - group_numbers: 「配布グループNo.」欄で、丸で囲まれている番号（☑ が付いている番号）をすべて。□ のままで丸のない番号は含めない。3桁の番号は行の先頭番号の続きになっているので、かすれて読みにくい場合は同じ行の前後の番号から推測してください
+
+- remarks: 下部の「備考」欄に書かれている文字（手書きを含む）を、見えるとおりそのまま書き写す。「済」などの確認印・スタンプは含めない。何も書かれていなければ空文字
+- proceed_note: 一番下の「プロシード使用欄」（縦書きの見出し）に書かれている文字（手書きを含む）を、見えるとおりそのまま書き写す。改行は改行のまま。何も書かれていなければ空文字
+  ※備考とプロシード使用欄には「○○で調整」「No.420は600部、他は全数」などの重要な指示が書かれることがあります。数字や番号を読み落とさないでください。
 
 一つずつ丁寧に確認してください。`;
 
@@ -334,7 +349,7 @@ async function extractFromRequest() {
     const text = provider() === "proxy" ? await extractOpenAI(null) : provider() === "openai" ? await extractOpenAI(apiKey) : await extractClaude(apiKey);
     if (!text) throw new Error("読み取り結果が空でした");
     applyExtraction(JSON.parse(text));
-    setStatus("extractStatus", "読み取りました。右の依頼書と見比べて確認してください。", "ok");
+    setStatus("extractStatus", "読み取りました。右の依頼書と見比べて確認してください。" + ((state.lastExtraction && (state.lastExtraction.remarks || state.lastExtraction.proceed_note)) ? " ⚠ 備考・プロシード使用欄に書き込みがあります" : ""), "ok");
   } catch (e) {
     console.error(e);
     setStatus("extractStatus", `エラー（${Math.round((Date.now() - started) / 1000)}秒後）: ` + explainError(e, Anthropic), "err");
@@ -487,8 +502,27 @@ async function testConnection() {
   show(allOk ? "status-ok" : "status-err");
 }
 
+function renderNotes() {
+  const a = $("noteRemarks").value.trim(), b = $("noteProceed").value.trim();
+  const has = !!(a || b);
+  $("notesPanel").classList.toggle("has", has);
+  $("notesPanel").classList.toggle("empty", !has);
+  $("notesHint").textContent = has
+    ? "書き込みがあります。宛紙の内容（部数など）に影響する指示でないか、必ず確認してください。読み間違いは直接修正できます。"
+    : state.notesLoaded ? "備考・プロシード使用欄への書き込みはありません。" : "依頼書を読み込むと、ここに書き込みを表示します。読み間違いがあれば直接修正できます。";
+  const banner = $("notesBanner");
+  banner.hidden = !has;
+  banner.textContent = has
+    ? "⚠ 依頼書に書き込みがあります\n" + (a ? `【備考】${a}\n` : "") + (b ? `【プロシード使用欄】${b}` : "")
+    : "";
+}
+
 function applyExtraction(d) {
   state.lastExtraction = d;
+  state.notesLoaded = true;
+  $("noteRemarks").value = (d.remarks || "").trim();
+  $("noteProceed").value = (d.proceed_note || "").trim();
+  renderNotes();
   if (d.month) $("month").value = d.month;
   if (d.day) $("day").value = d.day;
   if (d.sponsor) $("brand").value = d.sponsor.replace(/様\s*$/, "").trim();

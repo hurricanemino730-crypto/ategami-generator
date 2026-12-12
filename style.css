@@ -23,6 +23,16 @@ body {
 .num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 14px; }
 .muted { color: var(--muted); font-size: 13px; }
 .warn { color: var(--warn); font-size: 13px; margin: 6px 0 0; min-height: 1em; }
+.notes { border: 2px solid #3c8d5a; background: #f1f9f4; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+.notes.has { border-color: #d9822b; background: #fff4e0; }
+.notes-title { font-weight: 700; margin-bottom: 8px; }
+.notes.has .notes-title::before { content: "⚠ "; }
+.notes-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.notes-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
+.notes-grid textarea { font: inherit; font-size: 15px; font-weight: 400; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; background: #fff; }
+.notes p { margin: 8px 0 0; }
+.notes-banner { border: 2px solid #d9822b; background: #fff4e0; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; font-size: 15px; white-space: pre-wrap; }
+@media (max-width: 720px) { .notes-grid { grid-template-columns: 1fr; } }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .drop { display: flex; flex-direction: column; gap: 6px; border: 2px dashed var(--line); border-radius: 8px; padding: 16px; cursor: pointer; transition: border-color .15s, background .15s; }
 .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }

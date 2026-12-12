@@ -108,7 +108,7 @@ const ExcelRequest = (() => {
     const wb = XLSX.read(buf, { type: "array" });
     const ws = wb.Sheets[wb.SheetNames[0]];
     if (!ws) throw new Error("シートが見つかりません");
-    const result = { month: null, day: null, sponsor: "", size: "", distribution: "指定なし", group_numbers: [], warnings };
+    const result = { month: null, day: null, sponsor: "", size: "", distribution: "指定なし", group_numbers: [], remarks: "", proceed_note: "", warnings };
 
     // 日付
     const dateText = toHalfDigits(cellText(ws, "C4"));
@@ -118,6 +118,11 @@ const ExcelRequest = (() => {
 
     // スポンサー
     result.sponsor = cellText(ws, "C3");
+
+    // 備考（B36）・プロシード使用欄（B37）。書き込みは改行を残して読む
+    const rawText = (addr) => (ws[addr] && ws[addr].v != null ? String(ws[addr].v).replace(/\r/g, "").trim() : "");
+    result.remarks = rawText("B36");
+    result.proceed_note = rawText("B37");
     if (!result.sponsor) warnings.push("スポンサー名が入力されていません");
 
     let zip;
