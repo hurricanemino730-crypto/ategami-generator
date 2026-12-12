@@ -116,6 +116,7 @@ async function loadTableFile(file) {
 
 function onTableReady() {
   const { name, rows } = state.table;
+  const pending = state.lastExtraction; // 依頼書を先に読み込んでいた場合は、表に合わせて選び直す
   const groups = new Set(rows.map((r) => r.group));
   setStatus("tableStatus", `${name}：${rows.length} 行／グループ ${groups.size} 件`, "ok");
   $("tableDrop").classList.add("ok");
@@ -127,6 +128,7 @@ function onTableReady() {
   renderTypes(types);
   renderGroups();
   updateButtons();
+  if (pending) applyExtraction(pending);
 }
 
 function renderTypes(types) {
@@ -180,8 +182,24 @@ function setGroupsFromList(list) {
 /* ---------- 依頼書 ---------- */
 async function loadRequestFile(file) {
   const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  const isExcel = /\.(xlsm|xlsx|xls)$/i.test(file.name);
   try {
-    if (isPdf) {
+    if (isExcel) {
+      // Excel 版の依頼書は AI を使わず、ファイルから直接読み取る
+      state.req = null;
+      setStatus("reqStatus", "Excelを読み取り中…");
+      const d = await ExcelRequest.parse(await readAsArrayBuffer(file));
+      applyExtraction(d);
+      const found = [
+        d.month && d.day ? `${d.month}月${d.day}日号` : null,
+        d.sponsor || null,
+        d.size || null,
+        `グループ ${d.group_numbers.length} 件`,
+      ].filter(Boolean).join(" ／ ");
+      setStatus("reqStatus", `${file.name}（Excelから読み取りました）`, "ok");
+      setStatus("extractStatus", d.warnings.length ? "読み取りました。確認してください: " + d.warnings.join(" ／ ") : `読み取りました: ${found}。内容を確認してください。`, d.warnings.length ? "" : "ok");
+      $("reqPreview").innerHTML = `<p class="muted">Excelファイルから直接読み取りました（AIは使っていません）。<br>${esc(found)}</p>`;
+    } else if (isPdf) {
       const buf = await readAsArrayBuffer(file);
       state.req = { name: file.name, mime: "application/pdf", base64: bufToBase64(buf) };
       setStatus("reqStatus", file.name, "ok");
@@ -470,6 +488,7 @@ async function testConnection() {
 }
 
 function applyExtraction(d) {
+  state.lastExtraction = d;
   if (d.month) $("month").value = d.month;
   if (d.day) $("day").value = d.day;
   if (d.sponsor) $("brand").value = d.sponsor.replace(/様\s*$/, "").trim();

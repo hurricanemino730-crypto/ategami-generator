@@ -6,3 +6,5 @@
 *.docx
 _test/
 .DS_Store
+*.xlsm
+*.xlsb
